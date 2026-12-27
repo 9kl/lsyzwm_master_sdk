@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.0.10] - 2026-12-27
+
+- `MasterRpcClient` 新增可选的关键字参数 `api_key`。配置后每次 XML-RPC 请求均发送 `X-API-Key`，原有方法签名和 `default_who` 的用途保持不变。
+- 兼容未开启 RPC 鉴权的 Master。启用鉴权前请先为每个调用系统配置密钥。HTTP 401 和 503 仍通过 `LsyzwmRpcError` 的 `data["errcode"]` 区分。
+
 ## [0.0.9] - 2026-01-22
 
 ### Changed

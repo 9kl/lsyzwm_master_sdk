@@ -19,10 +19,16 @@
 
 | 错误码 | 说明 | 触发场景 |
 |-------|------|---------|
-| -1000 | RPC 协议错误 | HTTP 协议错误，如 404、500 等状态码 |
+| -1000 | RPC 协议错误 | HTTP 协议错误，状态码见 `e.data["errcode"]` |
 | -1001 | RPC 连接失败 | 无法连接到服务器（连接被拒绝、远程断开、socket 错误）|
 | -1002 | RPC 连接超时 | 连接或请求超时 |
 | -1003 | RPC 响应解析失败 | 服务端返回的不是有效的 JSON 格式 |
+
+### RPC 密钥排查
+
+- HTTP 401 时检查 `api_key` 是否完整、密钥是否已启用，以及代理是否只转发一个 `X-API-Key` 请求头。修正前无需重试。
+- HTTP 503 时先检查代理和 Master 可用性。若控制台提示密钥不可用，检查 ZooKeeper 连接与密钥目录的权限。恢复后先用只读请求验证，再确认是否需要重发写请求。
+- 构造客户端时传入空密钥、包含空格或控制字符的密钥、非 ASCII 文本或非字符串会触发 `ValueError`。未启用鉴权时可以省略该参数或传入 `None`。
 
 ### 其他错误
 
@@ -42,10 +48,11 @@
 ### 使用示例
 
 ```python
+import os
 from lsyzwm_master_sdk.rpc_client import MasterRpcClient
 from lsyzwm_master_sdk.exceptions import LsyzwmRpcError
 
-client = MasterRpcClient("http://localhost:9020")
+client = MasterRpcClient("http://localhost:9020", api_key=os.environ.get("ZWM_RPC_API_KEY"))
 
 try:
     result = client.add_worker_task("task_001", "my_worker", {"data": "value"})
@@ -174,13 +181,14 @@ except (LsyzwmRpcError, LsyzwmZooError) as e:
 ### 1. 分层异常处理
 
 ```python
+import os
 from lsyzwm_master_sdk.rpc_client import MasterRpcClient
 from lsyzwm_master_sdk.zoo_client import MasterZooClient
 from lsyzwm_master_sdk.exceptions import LsyzwmRpcError, LsyzwmZooError
 
 def handle_rpc_operation():
     """处理 RPC 操作"""
-    client = MasterRpcClient("http://localhost:9020")
+    client = MasterRpcClient("http://localhost:9020", api_key=os.environ.get("ZWM_RPC_API_KEY"))
     try:
         return client.add_worker_task("task_001", "worker", {"data": "test"})
     except LsyzwmRpcError as e:
@@ -260,7 +268,9 @@ def retry_on_connection_error(max_retries: int = 3, delay: float = 1.0):
 
 @retry_on_connection_error(max_retries=3, delay=2.0)
 def reliable_rpc_call():
-    client = MasterRpcClient("http://localhost:9020")
+    import os
+    from lsyzwm_master_sdk import MasterRpcClient
+    client = MasterRpcClient("http://localhost:9020", api_key=os.environ.get("ZWM_RPC_API_KEY"))
     return client.add_worker_task("task_001", "worker", {"data": "test"})
 ```
 
@@ -276,6 +286,5 @@ def reliable_rpc_call():
 
 ## 相关文档
 
-- [API 参考文档](./api_reference.md)
-- [快速开始指南](./quick_start.md)
-- [使用示例](./examples.md)
+- [安装与 RPC 密钥配置](../README.md)
+- [更新日志](../CHANGELOG.md)

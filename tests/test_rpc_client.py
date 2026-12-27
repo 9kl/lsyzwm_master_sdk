@@ -27,12 +27,25 @@ class TestMasterRpcClient:
         assert self.client.default_who == "test_user"
         assert self.client.client is not None
 
+    @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
+    def test_optional_api_key(self, proxy):
+        MasterRpcClient(RPC_SERVER_URL, "legacy")
+        proxy.assert_called_once_with(RPC_SERVER_URL, allow_none=True)
+        client = MasterRpcClient(RPC_SERVER_URL, "monitor", api_key="zwm_example")
+        proxy.assert_called_with(RPC_SERVER_URL, allow_none=True, headers=[("X-API-Key", "zwm_example")])
+        assert client.default_who == "monitor"
+
+    @pytest.mark.parametrize("key", ["", "a b", "a\r\nb", 123])
+    def test_invalid_api_key(self, key):
+        with pytest.raises(ValueError):
+            MasterRpcClient(RPC_SERVER_URL, api_key=key)
+
     def test_parse_response_success(self):
         """测试解析成功响应"""
         response = json.dumps({"code": 200, "message": "成功", "data": {"key": "value"}, "error": False})
         result = self.client._parse_response(response)
-        assert result["code"] == 200
-        assert result["data"]["key"] == "value"
+        assert result.code == 200
+        assert result.data["key"] == "value"
 
     def test_parse_response_error(self):
         """测试解析错误响应"""
@@ -54,7 +67,7 @@ class TestMasterRpcClient:
         client = MasterRpcClient(RPC_SERVER_URL)
         result = client.add_worker_task(task_id="task_001", worker_name="test_worker", payload={"data": "test"})
 
-        assert result["code"] == 200
+        assert result.code == 200
         mock_client.add_worker_task.assert_called_once()
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
@@ -67,7 +80,7 @@ class TestMasterRpcClient:
         client = MasterRpcClient(RPC_SERVER_URL)
         result = client.add_worker_task(task_id="task_001", worker_name="test_worker", payload={"data": "test"}, worker_sid=123)
 
-        assert result["code"] == 200
+        assert result.code == 200
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
     def test_remove_worker_task_success(self, mock_server_proxy):
@@ -79,7 +92,7 @@ class TestMasterRpcClient:
         client = MasterRpcClient(RPC_SERVER_URL)
         result = client.remove_worker_task(task_id="task_001")
 
-        assert result["code"] == 200
+        assert result.code == 200
         mock_client.remove_worker_task.assert_called_once()
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
@@ -92,7 +105,7 @@ class TestMasterRpcClient:
         client = MasterRpcClient(RPC_SERVER_URL)
         result = client.remove_worker_instance_task(worker_name="test_worker", worker_sid=123, task_id="task_001")
 
-        assert result["code"] == 200
+        assert result.code == 200
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
     def test_get_worker_instance_task_success(self, mock_server_proxy):
@@ -104,8 +117,8 @@ class TestMasterRpcClient:
         client = MasterRpcClient(RPC_SERVER_URL)
         result = client.get_worker_instance_task(worker_name="test_worker", worker_sid=123, task_id="task_001")
 
-        assert result["code"] == 200
-        assert result["data"]["task_data"] == "value"
+        assert result.code == 200
+        assert result.data["task_data"] == "value"
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
     def test_add_cron_job_success(self, mock_server_proxy):
@@ -117,7 +130,7 @@ class TestMasterRpcClient:
         client = MasterRpcClient(RPC_SERVER_URL)
         result = client.add_cron_job(job_id="job_001", worker_name="test_worker", payload={"data": "test"}, cron="0 * * * *")
 
-        assert result["code"] == 200
+        assert result.code == 200
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
     def test_add_interval_job_success(self, mock_server_proxy):
@@ -129,7 +142,7 @@ class TestMasterRpcClient:
         client = MasterRpcClient(RPC_SERVER_URL)
         result = client.add_interval_job(job_id="job_001", worker_name="test_worker", payload={"data": "test"}, hours=1)
 
-        assert result["code"] == 200
+        assert result.code == 200
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
     def test_add_delay_job_success(self, mock_server_proxy):
@@ -141,7 +154,7 @@ class TestMasterRpcClient:
         client = MasterRpcClient(RPC_SERVER_URL)
         result = client.add_delay_job(job_id="job_001", worker_name="test_worker", payload={"data": "test"}, delay_ts=60)
 
-        assert result["code"] == 200
+        assert result.code == 200
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
     def test_remove_job_success(self, mock_server_proxy):
@@ -153,7 +166,7 @@ class TestMasterRpcClient:
         client = MasterRpcClient(RPC_SERVER_URL)
         result = client.remove_job(job_id="job_001")
 
-        assert result["code"] == 200
+        assert result.code == 200
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
     def test_connection_refused_error(self, mock_server_proxy):
@@ -171,10 +184,11 @@ class TestMasterRpcClient:
         assert "连接失败" in exc_info.value.message
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
-    def test_protocol_error(self, mock_server_proxy):
+    @pytest.mark.parametrize("status", [401, 404, 503])
+    def test_protocol_error(self, mock_server_proxy, status):
         """测试协议错误异常"""
         mock_client = MagicMock()
-        protocol_error = ProtocolError(url=RPC_SERVER_URL, errcode=404, errmsg="Not Found", headers={})
+        protocol_error = ProtocolError(url=RPC_SERVER_URL, errcode=status, errmsg="HTTP Error", headers={})
         mock_client.add_worker_task.side_effect = protocol_error
         mock_server_proxy.return_value = mock_client
 
@@ -185,6 +199,7 @@ class TestMasterRpcClient:
 
         assert exc_info.value.code == -1000
         assert "协议错误" in exc_info.value.message
+        assert exc_info.value.data["errcode"] == status
 
     @patch("src.lsyzwm_master_sdk.rpc_client.ServerProxy")
     def test_xmlrpc_fault(self, mock_server_proxy):

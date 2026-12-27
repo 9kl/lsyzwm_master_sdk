@@ -43,6 +43,10 @@ pytest tests/ --cov=src/lsyzwm_master_sdk --cov-report=html
 ### test_rpc_client.py
 测试 `MasterRpcClient` 类的所有功能：
 
+#### RPC 鉴权
+- 验证 `api_key` 设置请求头并保留原有调用方标识，未传密钥时兼容旧客户端。
+- 验证无效密钥参数在本地被拒绝，HTTP 401 和 503 状态码可通过异常数据读取。
+
 #### Worker 任务管理
 - ✓ 添加 worker 任务（成功/失败）
 - ✓ 添加 worker 任务（指定 worker_sid）

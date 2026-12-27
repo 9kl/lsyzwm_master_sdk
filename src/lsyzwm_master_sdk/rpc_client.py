@@ -66,15 +66,21 @@ class RpcResponse:
 class MasterRpcClient:
     """Master RPC Client SDK - 方便上层服务调用 Master RPC Server"""
 
-    def __init__(self, rpc_server_url: str, default_who: str = "system"):
+    def __init__(self, rpc_server_url: str, default_who: str = "system", *, api_key: Optional[str] = None):
         """初始化 RPC 客户端
 
         Args:
-            rpc_server_url: RPC 服务器地址，例如 'http://localhost:8080/rpc'
+            rpc_server_url: RPC 服务器地址，例如 'https://rpc.example.com/rpc'
             default_who: 默认操作人标识
+            api_key: Master 签发的 RPC 密钥，通过 X-API-Key 请求头发送
         """
         self.rpc_url = rpc_server_url
-        self.client = ServerProxy(rpc_server_url, allow_none=True)
+        if api_key is not None:
+            if not isinstance(api_key, str) or not api_key or not api_key.isascii() or not api_key.isprintable() or " " in api_key:
+                raise ValueError("API Key 不能为空或包含空格、非 ASCII 字符及控制字符")
+            self.client = ServerProxy(rpc_server_url, allow_none=True, headers=[("X-API-Key", api_key)])
+        else:
+            self.client = ServerProxy(rpc_server_url, allow_none=True)
         self.default_who = default_who
 
     def _parse_response(self, response: str) -> RpcResponse:
