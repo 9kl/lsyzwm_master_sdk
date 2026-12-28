@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.0.11] - 2026-12-28
+
+- 更新 PyPI 项目说明，补充 API 密钥接入、全部 8 个 RPC 方法、任务与作业示例、异常处理和 ZooKeeper 多实例配置。
+- 本次仅更新文档，SDK 接口、运行逻辑和依赖保持不变。
+
 ## [0.0.10] - 2026-12-27
 
 - `MasterRpcClient` 新增可选的关键字参数 `api_key`。配置后每次 XML-RPC 请求均发送 `X-API-Key`，原有方法签名和 `default_who` 的用途保持不变。
