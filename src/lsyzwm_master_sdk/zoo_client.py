@@ -4,7 +4,7 @@ import time
 from typing import Dict, Optional, Union, List, Callable
 
 from kazoo.client import KazooClient
-from kazoo.exceptions import NoNodeError, NodeExistsError, NotEmptyError
+from kazoo.exceptions import NoAuthError, NoNodeError, NodeExistsError, NotEmptyError
 from kazoo.recipe.watchers import ChildrenWatch
 
 from .exceptions import LsyzwmZooError, LsyzwmZooNodeExistsError
@@ -34,7 +34,6 @@ class MasterZooClient:
         self.hosts = zk_hosts
         self.timeout = timeout or self.DEFAULT_TIMEOUT
         self.zk: Optional[KazooClient] = None
-        self._connection_listener_added = False
         self._custom_connection_listener = connection_listener
         self._auth_data = auth_data
 
@@ -49,29 +48,46 @@ class MasterZooClient:
         Raises:
             LsyzwmZooError: 当连接失败时
         """
+        if self.is_connected():
+            return
         try:
-            self.zk = KazooClient(
-                hosts=self.hosts,
-                timeout=self.timeout,
-                connection_retry={"max_tries": -1},  # 无限重试
-            )
-            if not self._connection_listener_added:
+            if self.zk is None:
+                # Kazoo checks the chroot inside start(). Supply credentials
+                # before that check, including when the connection is restored.
+                auth = self._auth_data
+                if auth is not None and (
+                    not isinstance(auth, tuple) or len(auth) != 2
+                    or not all(isinstance(part, str) and part.strip() for part in auth)
+                ):
+                    raise ValueError("auth_data 必须是两个非空字符串组成的元组")
+                self.zk = KazooClient(
+                    hosts=self.hosts,
+                    timeout=self.timeout,
+                    connection_retry={"max_tries": -1},
+                    auth_data={auth} if auth is not None else None,
+                )
                 self.zk.add_listener(self._connection_listener)
-                self._connection_listener_added = True
             self.zk.start()
-            # 添加认证信息（如果提供）
-            if self._auth_data:
-                scheme, credential = self._auth_data
-                self.zk.add_auth(scheme, credential)
-        except Exception as e:
-            raise LsyzwmZooError(message=f"ZooKeeper 连接失败: {str(e)}", code=-2001, data={"hosts": self.hosts, "error": str(e)})
+        except Exception as exc:
+            # __exit__ is not called if __enter__ fails.
+            self.stop()
+            if isinstance(exc, NoAuthError):
+                reason = "无权访问 ZooKeeper chroot，请检查认证信息和路径 ACL"
+            else:
+                reason = str(exc) or type(exc).__name__
+            raise LsyzwmZooError(
+                message=f"ZooKeeper 连接失败: {reason}", code=-2001,
+                data={"hosts": self.hosts, "error": reason},
+            ) from exc
 
     def stop(self) -> None:
         """停止 ZooKeeper 连接"""
-        if self.zk:
-            self.zk.stop()
-            self.zk.close()
-            self.zk = None
+        client, self.zk = self.zk, None
+        if client is not None:
+            try:
+                client.stop()
+            finally:
+                client.close()
 
     def is_connected(self) -> bool:
         """检查 ZooKeeper 连接状态

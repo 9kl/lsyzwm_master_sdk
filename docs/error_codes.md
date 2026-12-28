@@ -86,7 +86,7 @@ except LsyzwmRpcError as e:
 
 | 错误码 | 说明 | 触发场景 |
 |-------|------|---------|
-| -2001 | ZooKeeper 连接失败 | 启动连接时失败，无法连接到 ZooKeeper 服务器 |
+| -2001 | ZooKeeper 连接失败 | 检查连接地址与网络。若提示 chroot 访问被拒绝，请检查 digest 凭据和路径 ACL，修正后再重试。 |
 | -2002 | ZooKeeper 未连接 | 尝试操作时发现客户端未连接 |
 
 ### 节点操作错误
@@ -273,14 +273,6 @@ def reliable_rpc_call():
     client = MasterRpcClient("http://localhost:9020", api_key=os.environ.get("ZWM_RPC_API_KEY"))
     return client.add_worker_task("task_001", "worker", {"data": "test"})
 ```
-
----
-
-## 版本历史
-
-| 版本 | 日期 | 变更说明 |
-|-----|------|---------|
-| 1.0.0 | 2025-11-27 | 初始版本，定义 RPC 和 ZooKeeper 错误码 |
 
 ---
 

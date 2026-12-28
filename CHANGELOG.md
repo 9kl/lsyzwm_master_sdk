@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.0.12] - 2026-12-28
+
+- 修复 `MasterZooClient` 使用 digest 凭据连接受限 chroot 时，Kazoo 在认证前检查路径导致的 `NoAuthError`。首次连接和自动重连均使用建连时配置的凭据。
+- 连接失败时释放会话，重新启动客户端时重新注册状态监听器。启动阶段的 chroot 权限错误通过 `LsyzwmZooError`（`-2001`）报告。
+- 新增受限路径、凭据校验、会话清理及 ZooKeeper 重启后自动重连测试。
+
 ## [0.0.11] - 2026-12-28
 
 - 更新 PyPI 项目说明，补充 API 密钥接入、全部 8 个 RPC 方法、任务与作业示例、异常处理和 ZooKeeper 多实例配置。
