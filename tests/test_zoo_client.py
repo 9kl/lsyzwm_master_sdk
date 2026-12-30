@@ -12,12 +12,12 @@ from kazoo.client import KazooClient, KazooState
 from kazoo.exceptions import NoAuthError
 from kazoo.security import make_digest_acl
 
-from src.lsyzwm_master_sdk import LsyzwmZooError, MasterZooClient
+from lsyzwm_master_sdk import LsyzwmZooError, MasterZooClient
 
 
 @pytest.mark.parametrize("auth", [None, ("digest", "worker:test")])
 def test_session_auth_and_restart(auth):
-    with patch("src.lsyzwm_master_sdk.zoo_client.KazooClient") as factory:
+    with patch("lsyzwm_master_sdk.zoo_client.KazooClient") as factory:
         first, second = Mock(connected=True), Mock(connected=True)
         factory.side_effect = [first, second]
         listener = Mock()
@@ -40,7 +40,7 @@ def test_session_auth_and_restart(auth):
 
 
 def test_chroot_failure_releases_session_and_allows_retry():
-    with patch("src.lsyzwm_master_sdk.zoo_client.KazooClient") as factory:
+    with patch("lsyzwm_master_sdk.zoo_client.KazooClient") as factory:
         first, second = Mock(), Mock()
         first.start.side_effect = NoAuthError()
         factory.side_effect = [first, second]
@@ -60,7 +60,7 @@ def test_chroot_failure_releases_session_and_allows_retry():
 
 @pytest.mark.parametrize("auth", [(), ("digest", ""), ("digest", b"not-a-string"), "bad"])
 def test_invalid_credentials_never_start_an_anonymous_session(auth):
-    with patch("src.lsyzwm_master_sdk.zoo_client.KazooClient") as factory:
+    with patch("lsyzwm_master_sdk.zoo_client.KazooClient") as factory:
         client = MasterZooClient("zk:2181/site", auth_data=auth)
         with pytest.raises(LsyzwmZooError) as err:
             client.start()
@@ -166,3 +166,34 @@ def test_restricted_chroot(local_zk):
         assert reconnected.wait(15)
         assert client.exists("/")
         assert client.get_registered_workers() == []
+
+
+def test_broadcast_scopes_and_missing_workers():
+    client = MasterZooClient("localhost")
+    client.zk = Mock(connected=True)
+    client.zk.get_children.return_value = ["a-b-1", "a-b-77", "a-b-archive-2", "a-b-foo"]
+    client.zk.create.side_effect = [OSError("failed"), None]
+    with pytest.raises(LsyzwmZooError) as issue:
+        client.add_task_node("a-b", "t", {}, task_type="broadcast")
+    assert issue.value.data["success"] == [77]
+    assert issue.value.data["failed"] == [1]
+    assert client.zk.create.call_count == 2
+    client.zk.get_children.return_value = []
+    with pytest.raises(LsyzwmZooError) as issue:
+        client.add_task_node("a-b", "t2", {})
+    assert issue.value.data["total"] == 0
+    assert client.zk.create.call_count == 2
+
+
+def test_job_offline_policy_and_worker_scoped_delete():
+    import json
+
+    client = MasterZooClient("localhost")
+    client.zk = Mock(connected=True)
+    client.create_interval_job_node("job", "demo", {}, "test", minutes=1, offline_policy="latest")
+    assert json.loads(client.zk.create.call_args.kwargs["value"])["offline_policy"] == "latest"
+    with pytest.raises(ValueError):
+        client.create_cron_job_node("job", "demo", {}, "* * * * *", "test", offline_policy="unknown")
+    client.zk.get_children.return_value = ["demo-77", "demo-8", "demo-other-1"]
+    assert client.remove_task_node("demo", "t")["success"] == [8, 77]
+    assert client.zk.delete.call_count == 2

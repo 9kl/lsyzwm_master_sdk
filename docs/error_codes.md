@@ -11,7 +11,7 @@
 
 ## LsyzwmRpcError - RPC 调用异常
 
-**错误码范围**: `-1000` ~ `-1999`
+**客户端错误码** `-1000` 至 `-1999`
 
 用于 `MasterRpcClient` 类中的 RPC 调用相关异常。
 
@@ -45,40 +45,9 @@
 | 400 | 参数错误 | 请求参数验证失败 |
 | -1 | 业务失败 | 通用业务逻辑错误 |
 
-### 使用示例
-
-```python
-import os
-from lsyzwm_master_sdk.rpc_client import MasterRpcClient
-from lsyzwm_master_sdk.exceptions import LsyzwmRpcError
-
-client = MasterRpcClient("http://localhost:9020", api_key=os.environ.get("ZWM_RPC_API_KEY"))
-
-try:
-    result = client.add_worker_task("task_001", "my_worker", {"data": "value"})
-    print("成功:", result)
-except LsyzwmRpcError as e:
-    if e.code == -1001:
-        print(f"连接失败: {e.message}")
-        print(f"服务器地址: {e.data.get('url')}")
-    elif e.code == -1000:
-        print(f"协议错误: {e.message}")
-        print(f"HTTP 错误码: {e.data.get('errcode')}")
-    elif e.code == -1002:
-        print(f"连接超时: {e.message}")
-    elif e.code == -1003:
-        print(f"响应解析失败: {e.message}")
-    elif e.code == 400:
-        print(f"参数错误: {e.message}")
-    else:
-        print(f"其他错误 [{e.code}]: {e.message}")
-```
-
----
-
 ## LsyzwmZooError - ZooKeeper 操作异常
 
-**错误码范围**: `-2001` ~ `-2099`
+**节点操作错误码** `-2001` 至 `-2015`
 
 用于 `MasterZooClient` 类中的 ZooKeeper 操作相关异常。
 
@@ -110,173 +79,18 @@ except LsyzwmRpcError as e:
 | -2012 | 缓存 JSON 解析失败 | worker 缓存数据 JSON 解析失败 |
 | -2013 | 实例缓存 JSON 解析失败 | worker 实例缓存数据 JSON 解析失败 |
 
-### 使用示例
+### 监听与分发错误
 
-```python
-from lsyzwm_master_sdk.zoo_client import MasterZooClient
-from lsyzwm_master_sdk.exceptions import LsyzwmZooError
+| 错误码 | 说明 | 处理方式 |
+| --- | --- | --- |
+| -2014 | 创建任务目录失败 | 检查父目录的创建权限和连接状态 |
+| -2015 | 创建任务监听器失败 | 检查任务目录的读取权限和回调 |
+| -1 | 没有在线目标，或部分实例的投递、删除未确认 | 检查异常的 `data` 和对应实例队列 |
 
-try:
-    with MasterZooClient("localhost:2181") as client:
-        # 添加任务
-        client.add_task_node("my_worker", "task_001", {"data": "value"}, worker_sid=1)
-        
-        # 获取任务
-        task = client.get_worker_instance_task("my_worker", 1, "task_001")
-        print("任务数据:", task)
-        
-except LsyzwmZooError as e:
-    if e.code == -2001:
-        print(f"连接失败: {e.message}")
-        print(f"ZooKeeper 地址: {e.data.get('hosts')}")
-    elif e.code == -2002:
-        print(f"未连接: {e.message}")
-    elif e.code == -2003:
-        print(f"数据解码失败: {e.message}")
-    elif e.code == -2006:
-        print(f"节点已存在: {e.message}")
-        print(f"节点路径: {e.data.get('path')}")
-    elif e.code == -2008:
-        print(f"节点非空: {e.message}")
-    elif e.code in [-2011, -2012, -2013]:
-        print(f"JSON 解析失败: {e.message}")
-    else:
-        print(f"其他错误 [{e.code}]: {e.message}")
-```
+`LsyzwmZooNodeExistsError` 继承 `LsyzwmZooError`，错误码为 `-2006`。实例注册冲突时，请检查同名 Worker 是否已占用该 SID。
 
----
+## 异常处理
 
-## 异常类属性
+`LsyzwmRpcError` 和 `LsyzwmZooError` 都提供 `code`、`message` 和 `data`。`data` 可能为空。投递结果中的 `failed` 表示未确认的 SID，`errors` 给出对应错误。连接中断时，写入可能已经生效。重试前先核对实例队列，避免重复执行。
 
-所有异常类都包含以下属性：
-
-### 属性说明
-
-| 属性 | 类型 | 说明 |
-|-----|------|------|
-| `message` | `str` | 错误消息描述 |
-| `code` | `int` | 错误代码 |
-| `data` | `Any` | 附加数据（可选），通常是字典，包含错误的详细信息 |
-
-### 字符串表示
-
-```python
-try:
-    # 某些操作
-    pass
-except (LsyzwmRpcError, LsyzwmZooError) as e:
-    # 直接打印异常会显示: [Code 错误码] 错误消息
-    print(e)  # 例如: [Code -2001] ZooKeeper 连接失败: Connection refused
-    
-    # 访问具体属性
-    print(f"错误码: {e.code}")
-    print(f"消息: {e.message}")
-    print(f"详情: {e.data}")
-```
-
----
-
-## 错误处理最佳实践
-
-### 1. 分层异常处理
-
-```python
-import os
-from lsyzwm_master_sdk.rpc_client import MasterRpcClient
-from lsyzwm_master_sdk.zoo_client import MasterZooClient
-from lsyzwm_master_sdk.exceptions import LsyzwmRpcError, LsyzwmZooError
-
-def handle_rpc_operation():
-    """处理 RPC 操作"""
-    client = MasterRpcClient("http://localhost:9020", api_key=os.environ.get("ZWM_RPC_API_KEY"))
-    try:
-        return client.add_worker_task("task_001", "worker", {"data": "test"})
-    except LsyzwmRpcError as e:
-        # 处理 RPC 特定错误
-        if e.code == -1001:
-            # 连接失败，可能需要重试或告警
-            raise ConnectionError(f"RPC 服务不可用: {e.message}")
-        raise
-
-def handle_zk_operation():
-    """处理 ZooKeeper 操作"""
-    try:
-        with MasterZooClient("localhost:2181") as client:
-            return client.get_worker_instance_task("worker", 1, "task_001")
-    except LsyzwmZooError as e:
-        # 处理 ZooKeeper 特定错误
-        if e.code == -2001:
-            # ZK 连接失败
-            raise ConnectionError(f"ZooKeeper 服务不可用: {e.message}")
-        raise
-```
-
-### 2. 统一错误处理
-
-```python
-def unified_error_handler(func):
-    """统一错误处理装饰器"""
-    def wrapper(*args, **kwargs):
-        try:
-            return func(*args, **kwargs)
-        except (LsyzwmRpcError, LsyzwmZooError) as e:
-            # 记录错误日志
-            logger.error(f"操作失败: {e}", extra={
-                "error_code": e.code,
-                "error_data": e.data
-            })
-            
-            # 根据错误码进行特定处理
-            if e.code in [-1001, -2001]:  # 连接错误
-                # 触发告警
-                alert_system.send_alert(f"服务连接失败: {e.message}")
-            
-            raise
-    return wrapper
-
-@unified_error_handler
-def my_operation():
-    # 执行操作
-    pass
-```
-
-### 3. 错误重试机制
-
-```python
-import time
-from typing import Callable, Any
-
-def retry_on_connection_error(max_retries: int = 3, delay: float = 1.0):
-    """连接错误时重试装饰器"""
-    def decorator(func: Callable) -> Callable:
-        def wrapper(*args, **kwargs) -> Any:
-            last_exception = None
-            for attempt in range(max_retries):
-                try:
-                    return func(*args, **kwargs)
-                except (LsyzwmRpcError, LsyzwmZooError) as e:
-                    # 只重试连接相关错误
-                    if e.code in [-1001, -1002, -2001]:
-                        last_exception = e
-                        if attempt < max_retries - 1:
-                            time.sleep(delay * (attempt + 1))
-                            continue
-                    raise
-            raise last_exception
-        return wrapper
-    return decorator
-
-@retry_on_connection_error(max_retries=3, delay=2.0)
-def reliable_rpc_call():
-    import os
-    from lsyzwm_master_sdk import MasterRpcClient
-    client = MasterRpcClient("http://localhost:9020", api_key=os.environ.get("ZWM_RPC_API_KEY"))
-    return client.add_worker_task("task_001", "worker", {"data": "test"})
-```
-
----
-
-## 相关文档
-
-- [安装与 RPC 密钥配置](../README.md)
-- [更新日志](../CHANGELOG.md)
+[任务分发和调度示例](../README.md)

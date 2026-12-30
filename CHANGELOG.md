@@ -1,6 +1,10 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+## [0.0.13] - 2026-12-30
+
+- 即时任务按指定 SID、在线随机或在线广播投递，返回逐实例结果。
+- `remove_worker_task(worker_name, task_id)` 和 `remove_task_node(worker_name, task_id)` 只清理目标 Worker 的同名任务副本。
+- RPC 和 ZooKeeper 作业接口支持 `offline_policy`。周期作业默认 `skip`，延迟作业默认 `queue`。
 
 ## [0.0.12] - 2026-12-28
 

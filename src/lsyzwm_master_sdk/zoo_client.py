@@ -7,6 +7,7 @@ from kazoo.client import KazooClient
 from kazoo.exceptions import NoAuthError, NoNodeError, NodeExistsError, NotEmptyError
 from kazoo.recipe.watchers import ChildrenWatch
 
+from . import routing
 from .exceptions import LsyzwmZooError, LsyzwmZooNodeExistsError
 
 
@@ -290,70 +291,27 @@ class MasterZooClient:
         except Exception as e:
             raise LsyzwmZooError(message=f"创建任务监听器失败: {task_node_path} - {str(e)}", code=-2015, data={"path": task_node_path, "error": str(e)})
 
-    def add_task_node(self, worker_name: str, task_id: str, payload: Dict, worker_sid: Optional[int] = None, task_type: str = "random") -> None:
-        """添加任务节点
+    def add_task_node(self, worker_name: str, task_id: str, payload: Optional[Union[str, Dict]], worker_sid: Optional[int] = None, task_type: str = "random") -> Dict:
+        """按实例或在线快照投递，未全部成功时异常的 data 提供逐 SID 结果。"""
+        report = routing.dispatch(
+            worker_name, task_id, worker_sid, task_type, self.get_worker_instances,
+            lambda target: self._create_node(f"{self.TASKS_PATH}/{target}/{task_id}", payload),
+        )
+        if not report["total"] or report["failed"]:
+            message = "没有在线实例" if not report["total"] else "任务未全部投递成功"
+            raise LsyzwmZooError(message, data=report)
+        return report
 
-        Args:
-            worker_name: worker 名称
-            task_id: 任务 ID
-            payload: 任务负载数据
-            worker_sid: worker 实例 ID（可选，如果为空则根据 task_type 决定分配策略）
-            task_type: 任务类型，"random"(默认，随机选择一个实例)或"broadcast"(广播到所有实例)，仅当 worker_sid=None 时生效
+    def remove_task_node(self, worker_name: str, task_id: str) -> Dict:
+        """删除指定 Worker 在线、离线实例中的同名任务。"""
+        def path(target):
+            return f"{self.TASKS_PATH}/{target}/{task_id}"
 
-        Raises:
-            LsyzwmZooError: 当添加失败时
-        """
-        # 如果指定了 worker_sid，直接使用
-        if worker_sid is not None:
-            worker_id = f"{worker_name}-{worker_sid}"
-            task_path = f"{self.TASKS_PATH}/{worker_id}/{task_id}"
-            self._create_node(task_path, payload)
-        elif task_type == "broadcast":
-            # 广播模式：向所有在线实例发送任务
-            worker_instances = self.get_worker_instances(worker_name)
-            if not worker_instances:
-                # 没有在线实例时，使用默认实例名
-                worker_id = f"{worker_name}-1"
-                task_path = f"{self.TASKS_PATH}/{worker_id}/{task_id}"
-                self._create_node(task_path, payload)
-            else:
-                for worker_id in worker_instances:
-                    task_path = f"{self.TASKS_PATH}/{worker_id}/{task_id}"
-                    self._create_node(task_path, payload)
-        else:
-            # random 模式：随机选择一个实例
-            worker_instances = self.get_worker_instances(worker_name)
-            if not worker_instances:
-                worker_id = f"{worker_name}-1"
-            else:
-                worker_id = random.choice(worker_instances)
-            task_path = f"{self.TASKS_PATH}/{worker_id}/{task_id}"
-            self._create_node(task_path, payload)
-
-    def remove_task_node(self, task_id: str) -> None:
-        """移除任务节点（搜索所有 worker）
-
-        Args:
-            task_id: 任务 ID
-
-        Raises:
-            LsyzwmZooError: 当移除失败时
-        """
-        # 遍历所有 worker，查找并删除任务
-        if not self.exists(self.TASKS_PATH):
-            return
-
-        workers = self.get_children(self.TASKS_PATH)
-        found = False
-
-        for worker_id in workers:
-            task_path = f"{self.TASKS_PATH}/{worker_id}/{task_id}"
-            if self.exists(task_path):
-                self._delete_node(task_path)
-                found = True
-
-        if not found:
-            pass
+        report = routing.remove_all(worker_name, task_id, self.get_children(self.TASKS_PATH),
+                                    lambda target: self.exists(path(target)), lambda target: self._delete_node(path(target)))
+        if report["failed"]:
+            raise LsyzwmZooError("任务未全部删除成功", data=report)
+        return report
 
     def remove_worker_instance_task(self, worker_name: str, worker_sid: int, task_id: str) -> None:
         """移除指定 worker 实例的任务
@@ -366,6 +324,7 @@ class MasterZooClient:
         Raises:
             LsyzwmZooError: 当移除失败时
         """
+        routing.validate_target(worker_name, task_id, worker_sid)
         worker_id = f"{worker_name}-{worker_sid}"
         task_path = f"{self.TASKS_PATH}/{worker_id}/{task_id}"
         self._delete_node(task_path)
@@ -385,6 +344,7 @@ class MasterZooClient:
         Raises:
             LsyzwmZooError: 当操作失败时
         """
+        routing.validate_target(worker_name, task_id, worker_sid)
         worker_id = f"{worker_name}-{worker_sid}"
         task_path = f"{self.TASKS_PATH}/{worker_id}/{task_id}"
 
@@ -425,8 +385,7 @@ class MasterZooClient:
         """
         all_workers = self.get_registered_workers()
         # 过滤出匹配 worker_name 的实例（格式: worker_name-实例id）
-        worker_instances = [w for w in all_workers if w.startswith(f"{worker_name}-")]
-        return worker_instances
+        return routing.instances(worker_name, all_workers)
 
     def get_worker_cache_value(self, worker_name: str, cache_id: str, as_json: bool = False) -> Optional[Union[str, Dict]]:
         """获取 worker 缓存节点值
@@ -542,17 +501,18 @@ class MasterZooClient:
         self._create_node(task_path, payload)
         return task_id
 
-    def create_delay_job_node(self, job_id: str, worker_name: str, payload: Dict, delay_ts: int, who: str, worker_sid: Optional[int] = None, task_type: str = "random") -> str:
+    def create_delay_job_node(self, job_id: str, worker_name: str, payload: Dict, delay_ts: int, who: str, worker_sid: Optional[int] = None, task_type: str = "random", offline_policy: str = "queue") -> str:
         """创建延时任务节点
 
         Args:
             job_id: 任务 ID
             worker_name: worker 名称
             payload: 任务负载数据
-            delay_ts: 延迟时间戳
+            delay_ts: 延迟秒数
             who: 创建者标识
             worker_sid: worker 实例 ID（可选）
-            task_type: 任务类型，"random"(默认)或"broadcast"(广播)
+            task_type: 未指定 SID 时随机分配或广播
+            offline_policy: 无在线实例时的策略，支持 skip、queue、latest
 
         Returns:
             生成的 master task_id
@@ -560,6 +520,9 @@ class MasterZooClient:
         Raises:
             LsyzwmZooError: 当创建失败时
         """
+        routing.validate_target(worker_name, job_id, worker_sid, task_type)
+        if offline_policy not in routing.POLICIES:
+            raise ValueError("offline_policy 必须是 skip、queue 或 latest")
         ts = int(time.time())
         node_value = {
             "job_id": job_id,
@@ -570,6 +533,7 @@ class MasterZooClient:
             "ts": ts,
             "who": who,
             "task_type": task_type,
+            "offline_policy": offline_policy,
         }
         return self._add_master_task_node("master_job_delay", node_value)
 
@@ -584,6 +548,7 @@ class MasterZooClient:
         end_date_ts: Optional[int] = None,
         worker_sid: Optional[int] = None,
         task_type: str = "random",
+        offline_policy: str = "skip",
     ) -> str:
         """创建 cron 定时任务节点
 
@@ -596,7 +561,8 @@ class MasterZooClient:
             start_date_ts: 任务开始时间（秒级时间戳，可选）
             end_date_ts: 任务结束时间（秒级时间戳，可选）
             worker_sid: worker 实例 ID（可选）
-            task_type: 任务类型，"random"(默认)或"broadcast"(广播)
+            task_type: 未指定 SID 时随机分配或广播
+            offline_policy: 无在线实例时的策略，支持 skip、queue、latest
 
         Returns:
             生成的 master task_id
@@ -604,6 +570,9 @@ class MasterZooClient:
         Raises:
             LsyzwmZooError: 当创建失败时
         """
+        routing.validate_target(worker_name, job_id, worker_sid, task_type)
+        if offline_policy not in routing.POLICIES:
+            raise ValueError("offline_policy 必须是 skip、queue 或 latest")
         ts = int(time.time())
         node_value = {
             "job_id": job_id,
@@ -616,6 +585,7 @@ class MasterZooClient:
             "ts": ts,
             "who": who,
             "task_type": task_type,
+            "offline_policy": offline_policy,
         }
 
         return self._add_master_task_node("master_job_cron", node_value)
@@ -635,6 +605,7 @@ class MasterZooClient:
         end_date_ts: Optional[int] = None,
         worker_sid: Optional[int] = None,
         task_type: str = "random",
+        offline_policy: str = "skip",
     ) -> str:
         """创建间隔任务节点
 
@@ -651,7 +622,8 @@ class MasterZooClient:
             start_date_ts: 任务开始时间（秒级时间戳，可选）
             end_date_ts: 任务结束时间（秒级时间戳，可选）
             worker_sid: worker 实例 ID（可选）
-            task_type: 任务类型，"random"(默认)或"broadcast"(广播)
+            task_type: 未指定 SID 时随机分配或广播
+            offline_policy: 无在线实例时的策略，支持 skip、queue、latest
 
         Returns:
             生成的 master task_id
@@ -659,6 +631,9 @@ class MasterZooClient:
         Raises:
             LsyzwmZooError: 当创建失败时
         """
+        routing.validate_target(worker_name, job_id, worker_sid, task_type)
+        if offline_policy not in routing.POLICIES:
+            raise ValueError("offline_policy 必须是 skip、queue 或 latest")
         ts = int(time.time())
         node_value = {
             "job_id": job_id,
@@ -675,6 +650,7 @@ class MasterZooClient:
             "ts": ts,
             "who": who,
             "task_type": task_type,
+            "offline_policy": offline_policy,
         }
         return self._add_master_task_node("master_job_interval", node_value)
 

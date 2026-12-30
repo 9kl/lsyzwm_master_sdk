@@ -171,12 +171,14 @@ class MasterRpcClient:
 
     def remove_worker_task(
         self,
+        worker_name: str,
         task_id: str,
         who: Optional[str] = None,
     ) -> RpcResponse:
         """移除 worker 任务
 
         Args:
+            worker_name: Worker 名称，作用于其全部实例
             task_id: 任务 ID
             who: 操作人 (可选，默认使用初始化时的 default_who)
 
@@ -188,7 +190,7 @@ class MasterRpcClient:
         """
         ts = int(time.time())
         who = who or self.default_who
-        return self._call_rpc("remove_worker_task", task_id, ts, who)
+        return self._call_rpc("remove_worker_task", worker_name, task_id, ts, who)
 
     def remove_worker_instance_task(
         self,
@@ -253,6 +255,7 @@ class MasterRpcClient:
         worker_sid: Optional[int] = None,
         task_type: str = "random",
         who: Optional[str] = None,
+        offline_policy: str = "skip",
     ) -> RpcResponse:
         """添加 cron 定时作业
 
@@ -265,6 +268,7 @@ class MasterRpcClient:
             end_date_ts: 任务结束时间 (秒级时间戳, 可选)
             worker_sid: worker 实例 ID (可选)
             task_type: 任务类型，"random"(默认，随机选择一个实例)或"broadcast"(广播到所有实例)
+            offline_policy: 无在线实例时的策略，支持 skip、queue、latest
             who: 操作人 (可选，默认使用初始化时的 default_who)
 
         Returns:
@@ -275,7 +279,7 @@ class MasterRpcClient:
         """
         ts = int(time.time())
         who = who or self.default_who
-        return self._call_rpc("add_cron_job", job_id, worker_name, payload, ts, who, cron, start_date_ts, end_date_ts, worker_sid, task_type)
+        return self._call_rpc("add_cron_job", job_id, worker_name, payload, ts, who, cron, start_date_ts, end_date_ts, worker_sid, task_type, offline_policy)
 
     def add_interval_job(
         self,
@@ -292,6 +296,7 @@ class MasterRpcClient:
         worker_sid: Optional[int] = None,
         task_type: str = "random",
         who: Optional[str] = None,
+        offline_policy: str = "skip",
     ) -> RpcResponse:
         """添加间隔执行作业
 
@@ -308,6 +313,7 @@ class MasterRpcClient:
             end_date_ts: 任务结束时间 (秒级时间戳, 可选)
             worker_sid: worker 实例 ID (可选)
             task_type: 任务类型，"random"(默认，随机选择一个实例)或"broadcast"(广播到所有实例)
+            offline_policy: 无在线实例时的策略，支持 skip、queue、latest
             who: 操作人 (可选，默认使用初始化时的 default_who)
 
         Returns:
@@ -318,7 +324,7 @@ class MasterRpcClient:
         """
         ts = int(time.time())
         who = who or self.default_who
-        return self._call_rpc("add_interval_job", job_id, worker_name, payload, ts, who, weeks, days, hours, minutes, seconds, start_date_ts, end_date_ts, worker_sid, task_type)
+        return self._call_rpc("add_interval_job", job_id, worker_name, payload, ts, who, weeks, days, hours, minutes, seconds, start_date_ts, end_date_ts, worker_sid, task_type, offline_policy)
 
     def add_delay_job(
         self,
@@ -329,6 +335,7 @@ class MasterRpcClient:
         worker_sid: Optional[int] = None,
         task_type: str = "random",
         who: Optional[str] = None,
+        offline_policy: str = "queue",
     ) -> RpcResponse:
         """添加延迟作业（延迟指定秒数后执行一次）
 
@@ -339,6 +346,7 @@ class MasterRpcClient:
             delay_ts: 延迟秒数
             worker_sid: worker 实例 ID (可选)
             task_type: 任务类型，"random"(默认，随机选择一个实例)或"broadcast"(广播到所有实例)
+            offline_policy: 无在线实例时的策略，支持 skip、queue、latest
             who: 操作人 (可选，默认使用初始化时的 default_who)
 
         Returns:
@@ -349,7 +357,7 @@ class MasterRpcClient:
         """
         ts = int(time.time())
         who = who or self.default_who
-        return self._call_rpc("add_delay_job", job_id, worker_name, payload, delay_ts, ts, who, worker_sid, task_type)
+        return self._call_rpc("add_delay_job", job_id, worker_name, payload, delay_ts, ts, who, worker_sid, task_type, offline_policy)
 
     def remove_job(
         self,

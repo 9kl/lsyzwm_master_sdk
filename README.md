@@ -33,7 +33,7 @@ payload = {"warehouse": "A01", "action": "sync"}
 client.add_worker_task("task_001", "inventory", payload, worker_sid=1)
 ```
 
-提交成功表示 Master 已接受任务。任务和调度作业使用相同的分发规则。
+每次投递使用唯一的任务 ID。即时任务和调度作业都按以下规则选择目标实例。
 
 | 参数 | 分发方式 |
 | --- | --- |
@@ -41,7 +41,22 @@ client.add_worker_task("task_001", "inventory", payload, worker_sid=1)
 | 省略 `worker_sid` | 默认随机选择一个在线实例 |
 | 省略 `worker_sid` 并设置 `task_type="broadcast"` | 发送给该 Worker 的所有在线实例 |
 
-使用 `client.remove_worker_instance_task("inventory", 1, "task_001")` 删除指定实例上的任务。`client.remove_worker_task("task_001")` 只删除首个匹配项，广播任务需按实例逐一删除。
+未指定 SID 时，即时任务只投递给在线实例。无实例在线时返回错误。指定 SID 时，即使实例离线也会写入其队列。
+
+投递结果在 `result.data` 中。`total` 是本次目标数，`success` 和 `failed` 分别列出成功和未确认的 SID，`errors` 按 SID 记录错误。投递成功表示任务已入队。部分失败时已成功的副本会保留，先核对未确认的实例再决定是否补发。
+
+```python
+from lsyzwm_master_sdk import LsyzwmRpcError
+
+try:
+    result = client.add_worker_task("batch_001", "inventory", payload, task_type="broadcast")
+    print(result.data["success"])
+except LsyzwmRpcError as exc:
+    print(exc.message, exc.data)
+```
+
+- `client.remove_worker_instance_task("inventory", 1, "task_001")` 删除指定实例的任务。
+- `client.remove_worker_task("inventory", "batch_001")` 删除该 Worker 在线和离线实例中的同名副本。待投递记录在控制台单独管理。删除队列节点不会终止已经开始的业务。
 
 ## 调度作业
 
@@ -50,9 +65,19 @@ client.add_worker_task("task_001", "inventory", payload, worker_sid=1)
 | 调度方式 | 调用示例 |
 | --- | --- |
 | 每天 02:00（上海时间） | `client.add_cron_job("daily", "inventory", payload, cron="0 2 * * *")` |
-| 每 15 分钟 | `client.add_interval_job("poll", "inventory", payload, minutes=15)` |
+| 每 15 分钟 | `client.add_interval_job("poll", "inventory", payload, minutes=15, offline_policy="skip")` |
 | 60 秒后执行一次 | `client.add_delay_job("once", "inventory", payload, delay_ts=60)` |
 | 移除作业，保留已下发的任务 | `client.remove_job("poll")` |
+
+未指定 SID 时，`offline_policy` 决定无在线实例时的行为。周期作业默认 `skip`，延迟作业默认 `queue`。指定 SID 始终投递到该实例队列。
+
+| 策略 | 行为 |
+| --- | --- |
+| `skip` | 跳过本次触发 |
+| `queue` | 逐条保留，实例上线后分发 |
+| `latest` | 同一 Worker 的同一作业只保留最后一次离线触发 |
+
+周期作业的 `start_date_ts`、`end_date_ts` 使用 Unix 秒级时间戳。`delay_ts` 表示延迟秒数。
 
 ## 直连 ZooKeeper
 
@@ -70,10 +95,15 @@ with MasterZooClient(
 
 `auth_data` 使用 ZooKeeper 凭据。SDK 在检查 chroot 前发送凭据，重连时自动重新认证。允许匿名访问时可省略 `auth_data`。
 
-查询结果无需通过 `.data` 读取。直连操作失败时抛出 `LsyzwmZooError`。
+直连方法直接返回结果。参数校验失败时会抛出 `ValueError`。任务投递或批量删除未全部成功时，可从 `LsyzwmZooError.data` 查看各实例的处理结果。
+
+`create_cron_job_node`、`create_interval_job_node`、`create_delay_job_node` 和 `create_remove_job_node` 返回管理请求 ID，由 Master 异步处理。创建作业时的分发方式和离线策略与 RPC 一致。
 
 | 操作 | 方法 |
 | --- | --- |
+| 投递任务 | `add_task_node(worker_name, task_id, payload, worker_sid=None, task_type="random")` |
+| 删除指定实例的任务 | `remove_worker_instance_task(worker_name, worker_sid, task_id)` |
+| 删除同一 Worker 的全部同名副本 | `remove_task_node(worker_name, task_id)` |
 | 注册实例 | `register_worker(worker_name, worker_sid)` |
 | 监听任务 ID 列表 | `watch_worker_tasks(worker_name, worker_sid, callback)` |
 | 读取任务 | `get_worker_instance_task(worker_name, worker_sid, task_id)` |
